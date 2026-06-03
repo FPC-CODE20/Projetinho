@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="pt-br" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>App de Produtividade Pro</title>
+    <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js'></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        :root { --bg: #f4f7f6; --text: #333; --card: #fff; --primary: #5f27cd; --border: #eee; --danger: #ff4757; }
+        [data-theme='dark'] { --bg: #1a1a1a; --text: #f4f4f4; --card: #2d2d2d; --primary: #a29bfe; --border: #444; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 15px; transition: 0.3s; }
+        .container { max-width: 500px; margin: 0 auto; }
+        .tabs { display: flex; background: var(--card); border-radius: 12px; margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); flex-wrap: wrap; }
+        .tab-btn { flex: 1; padding: 10px; border: none; background: none; color: var(--text); cursor: pointer; font-weight: bold; }
+        .tab-btn.active { background: var(--primary); color: white; border-radius: 12px; }
+        .content { display: none; }
+        .content.active { display: block; animation: fadeIn 0.4s; }
+        .card { background: var(--card); padding: 15px; border-radius: 12px; margin-bottom: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .alerta-urgente { border: 2px solid var(--danger); animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.02); } 100% { transform: scale(1); } }
+        input { width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); box-sizing: border-box; }
+        button { padding: 8px 12px; border: none; border-radius: 8px; cursor: pointer; background: var(--primary); color: white; }
+        .progress-bar { height: 8px; background: #eee; border-radius: 4px; margin: 10px 0; overflow: hidden; }
+        .progress-fill { height: 100%; background: var(--primary); width: 0%; transition: 0.3s; }
+        #calendar { background: var(--card); padding: 20px; border-radius: 16px; border: 1px solid var(--border); box-shadow: 0 10px 20px rgba(0,0,0,0.05); }
+        .fade-in-item { animation: slideDown 0.3s ease-out; }
+        @keyframes slideDown { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <button onclick="toggleTheme()" style="float: right;">🌓</button>
+        <h1>Produtividade</h1>
+
+        <div class="tabs">
+            <button class="tab-btn active" onclick="abrirAba('tarefas', this)">Tarefas</button>
+            <button class="tab-btn" onclick="abrirAba('lembretes', this)">Lembretes</button>
+            <button class="tab-btn" onclick="abrirAba('estatisticas', this)">Stats</button>
+            <button class="tab-btn" onclick="abrirAba('calendario', this)">Calendário</button>
+        </div>
+
+        <div id="tarefas" class="content active">
+            <input type="text" id="inputTarefa" placeholder="Categoria da tarefa...">
+            <button onclick="adicionarTarefa()">Criar Categoria</button>
+            <input type="text" id="inputBusca" placeholder="🔍 Buscar tarefas..." onkeyup="renderizar()">
+            <ul id="listaTarefas" style="list-style: none; padding: 0;"></ul>
+        </div>
+
+        <div id="lembretes" class="content">
+            <input type="text" id="inputLembrete" placeholder="Título...">
+            <input type="datetime-local" id="dataLembrete">
+            <button onclick="adicionarLembrete()">Criar Lembrete</button>
+            <ul id="listaLembretes" style="list-style: none; padding: 0;"></ul>
+        </div>
+
+        <div id="estatisticas" class="content">
+            <h2 id="percent-text" style="text-align: center;">0% concluído</h2>
+            <div class="card"><canvas id="meuGrafico"></canvas></div>
+            <div class="card" id="ranking-container">
+                <h3>🏆 Ranking de Categorias</h3>
+                <ul id="listaRanking" style="list-style: none; padding: 0;"></ul>
+            </div>
+            <button onclick="exportarPDF()" style="width: 100%; background: #27ae60;">📥 Exportar Relatório em PDF</button>
+        </div>
+
+        <div id="calendario" class="content"><div id='calendar'></div></div>
+    </div>
+
+    <script>
+        let calendar, meuGrafico;
+
+        function toggleTheme() {
+            let t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', t);
+            localStorage.setItem('theme', t);
+        }
+
+        function abrirAba(id, btn) {
+            document.querySelectorAll('.content').forEach(c => c.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+            btn.classList.add('active');
+            if(id === 'estatisticas') renderizarEstatisticas();
+            if(id === 'calendario' && calendar) calendar.render();
+        }
+
+        function renderizarRanking() {
+            let tarefas = JSON.parse(localStorage.getItem("tarefas")) || [];
+            let listaRanking = document.getElementById("listaRanking");
+            listaRanking.innerHTML = "";
+            let ranking = tarefas.map(t => {
+                let feitas = t.sub.filter(s => s.feita).length;
+                let progresso = t.sub.length > 0 ? (feitas / t.sub.length) : 0;
+                return { titulo: t.titulo, progresso };
+            });
+            ranking.sort((a, b) => b.progresso - a.progresso);
+            ranking.slice(0, 3).forEach((item, index) => {
+                listaRanking.innerHTML += `<li style="padding: 8px 0; border-bottom: 1px solid var(--border);">${index + 1}º - <strong>${item.titulo}</strong> <span style="float: right;">${Math.round(item.progresso * 100)}%</span></li>`;
+            });
+        }
+
+        function verificarNotificacoes() {
+            let lembretes = JSON.parse(localStorage.getItem("lembretes")) || [];
+            let agora = new Date();
+            lembretes.forEach(l => {
+                let diff = (new Date(l.data) - agora) / (1000 * 60);
+                if (diff > 0 && diff <= 30) alert(`Atenção: "${l.titulo}" em breve!`);
+            });
+        }
+
+        async function exportarPDF() {
+            const { jsPDF } = window.jspdf;
+            const canvas = await html2canvas(document.querySelector("#estatisticas .card"));
+            const imgData = canvas.toDataURL('image/png');
+            const pdf = new jsPDF('p', 'mm', 'a4');
+            pdf.text("Relatorio de Produtividade", 10, 10);
+            pdf.addImage(imgData, 'PNG', 10, 20, 180, 100);
+            pdf.save("meu-desempenho.pdf");
+        }
+
+        function adicionarTarefa() {
+            let input = document.getElementById("inputTarefa");
+            if (!input.value) return;
+            let lista = JSON.parse(localStorage.getItem("tarefas")) || [];
+            lista.push({ titulo: input.value, sub: [] });
+            localStorage.setItem("tarefas", JSON.stringify(lista));
+            input.value = "";
+            renderizar();
+        }
+
+        function adicionarSubInline(i) {
+            let input = document.getElementById(`inputSub_${i}`);
+            if (!input.value) return;
+            let lista = JSON.parse(localStorage.getItem("tarefas"));
+            lista[i].sub.push({ texto: input.value, feita: false });
+            localStorage.setItem("tarefas", JSON.stringify(lista));
+            renderizar();
+        }
+
+        function toggleSub(i, subI) {
+            let lista = JSON.parse(localStorage.getItem("tarefas"));
+            lista[i].sub[subI].feita = !lista[i].sub[subI].feita;
+            localStorage.setItem("tarefas", JSON.stringify(lista));
+            renderizar();
+        }
+
+        function adicionarLembrete() {
+            let titulo = document.getElementById("inputLembrete").value;
+            let data = document.getElementById("dataLembrete").value;
+            if (!titulo || !data) return;
+            let lista = JSON.parse(localStorage.getItem("lembretes")) || [];
+            lista.push({ titulo, data });
+            localStorage.setItem("lembretes", JSON.stringify(lista));
+            renderizar();
+        }
+
+        function deletar(tipo, i) {
+            let lista = JSON.parse(localStorage.getItem(tipo));
+            lista.splice(i, 1);
+            localStorage.setItem(tipo, JSON.stringify(lista));
+            renderizar();
+        }
+
+        function renderizarEstatisticas() {
+            let tarefas = JSON.parse(localStorage.getItem("tarefas")) || [];
+            let totalSub = 0, feitas = 0;
+            tarefas.forEach(t => { totalSub += t.sub.length; feitas += t.sub.filter(s => s.feita).length; });
+            let porcentagem = totalSub > 0 ? Math.round((feitas / totalSub) * 100) : 0;
+            document.getElementById('percent-text').innerText = `${porcentagem}% concluído`;
+            const ctx = document.getElementById('meuGrafico').getContext('2d');
+            if (meuGrafico) meuGrafico.destroy();
+            meuGrafico = new Chart(ctx, { type: 'doughnut', data: { labels: ['Concluídas', 'Pendentes'], datasets: [{ data: [feitas, totalSub - feitas || 0], backgroundColor: ['#5f27cd', '#ddd'] }] } });
+            renderizarRanking();
+        }
+
+        function renderizar() {
+            let ulT = document.getElementById("listaTarefas");
+            let termo = document.getElementById("inputBusca").value.toLowerCase();
+            ulT.innerHTML = "";
+            let lista = JSON.parse(localStorage.getItem("tarefas")) || [];
+            lista.filter(t => t.titulo.toLowerCase().includes(termo)).forEach((t, i) => {
+                let feitas = t.sub.filter(s => s.feita).length;
+                let progresso = t.sub.length > 0 ? (feitas / t.sub.length) * 100 : 0;
+                let subHtml = t.sub.map((s, subI) => `<li class="fade-in-item" onclick="toggleSub(${i}, ${subI})" style="cursor:pointer; padding:5px 0;">${s.feita ? '✅' : '⬜'} ${s.texto}</li>`).join('');
+                ulT.innerHTML += `<li class="card"><strong>${t.titulo}</strong><div class="progress-bar"><div class="progress-fill" style="width: ${progresso}%"></div></div><ul style="list-style:none; padding:0;">${subHtml}</ul><div style="display:flex; gap:5px;"><input type="text" id="inputSub_${i}" placeholder="Novo item..."><button onclick="adicionarSubInline(${i})">+</button></div><button onclick="deletar('tarefas', ${i})" style="background:#ff4757; width:100%; margin-top:10px;">Excluir Categoria</button></li>`;
+            });
+            let ulL = document.getElementById("listaLembretes");
+            ulL.innerHTML = "";
+            let agora = new Date();
+            (JSON.parse(localStorage.getItem("lembretes")) || []).forEach((l, i) => {
+                let diff = (new Date(l.data) - agora) / (1000 * 60);
+                let classeAlerta = (diff > 0 && diff <= 30) ? "alerta-urgente" : "";
+                ulL.innerHTML += `<li class="card ${classeAlerta}">${l.titulo} <br> <small>${new Date(l.data).toLocaleString()}</small> <button onclick="deletar('lembretes', ${i})" style="background:#ff4757;">X</button></li>`;
+            });
+            if(calendar) {
+                calendar.removeAllEvents();
+                calendar.addEventSource(JSON.parse(localStorage.getItem("lembretes") || "[]").map(l => ({ title: l.titulo, start: l.data })));
+            }
+            if(document.getElementById('estatisticas').classList.contains('active')) renderizarEstatisticas();
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            document.documentElement.setAttribute('data-theme', localStorage.getItem('theme') || 'light');
+            calendar = new FullCalendar.Calendar(document.getElementById('calendar'), { initialView: 'dayGridMonth', height: 350 });
+            renderizar();
+            verificarNotificacoes();
+        });
+    </script>
+</body>
+</html>
